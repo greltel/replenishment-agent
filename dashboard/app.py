@@ -50,6 +50,62 @@ theme.inject_css()
 
 
 # ============================================================
+# Guard: empty database
+# A fresh clone or zip has no data (data/samples and data/pilot are not in
+# git), so the database the dashboard opens may have no tables yet. Show what
+# to run instead of a traceback. Not cached: once the pipeline has run in
+# another window, a browser refresh picks the data up.
+# ============================================================
+def _database_status() -> tuple[bool, str]:
+    """(ready, reason): ready when the materials table exists and has rows."""
+    from sqlalchemy import inspect, text
+
+    repo = Repository()
+    try:
+        if not inspect(repo.engine).has_table("materials"):
+            return False, "Η βάση δεν έχει ακόμη πίνακες."
+        with repo.engine.connect() as conn:
+            n = conn.execute(text("SELECT COUNT(*) FROM materials")).scalar() or 0
+        if n == 0:
+            return False, "Ο πίνακας υλικών είναι κενός."
+        return True, ""
+    except Exception as exc:  # unreadable or locked file, wrong URL, ...
+        return False, f"Η βάση δεν διαβάζεται ({type(exc).__name__}: {exc})."
+    finally:
+        repo.close()
+
+
+_db_ready, _db_reason = _database_status()
+if not _db_ready:
+    _pilot = os.getenv("DATASET", "") == "pilot"
+    _db_url = config.database_url
+    st.markdown("### 📦 Ευφυής Πράκτορας Αναπλήρωσης Αποθεμάτων")
+    st.warning(f"**Δεν υπάρχουν δεδομένα για εμφάνιση.** {_db_reason}")
+    if _pilot:
+        st.markdown(
+            "Το dashboard ανοίγει τα **πιλοτικά δεδομένα**. Η βάση τους "
+            "δημιουργείται από το pipeline του πιλότου:\n\n"
+            "1. Αντιγράψτε τα SAP exports (`MARA_export.csv` κ.λπ.) και το "
+            "`dataset.env` στον φάκελο `data\\pilot\\`.\n"
+            "2. Τρέξτε `run_all_pilot.bat` (Linux/macOS: `./run_all_pilot.sh`).\n"
+            "3. Ανανεώστε αυτή τη σελίδα."
+        )
+    else:
+        st.markdown(
+            "Το dashboard ανοίγει τα **συνθετικά δεδομένα (samples)**, τα οποία "
+            "δεν περιλαμβάνονται στο repository. Για να δημιουργηθούν:\n\n"
+            "1. Τρέξτε `run_all.bat` (Linux/macOS: `./run_all.sh`). Το script "
+            "παράγει τα δεδομένα, τα φορτώνει στη βάση, τρέχει τον πράκτορα "
+            "και τις αξιολογήσεις (~10–12 λεπτά).\n"
+            "2. Ανανεώστε αυτή τη σελίδα.\n\n"
+            "Για τα πραγματικά δεδομένα του πιλότου: `run_all_pilot.bat` και "
+            "μετά `start_dashboard_pilot.bat`."
+        )
+    st.caption(f"Βάση δεδομένων: `{_db_url}`")
+    st.stop()
+
+
+# ============================================================
 # Data loading (cached)
 # ============================================================
 @st.cache_data(ttl=120)
